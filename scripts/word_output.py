@@ -23,6 +23,14 @@ REQUIRED_META = (
 )
 
 
+def _zip_strict(left, right):
+    left_seq = list(left)
+    right_seq = list(right)
+    if len(left_seq) != len(right_seq):
+        raise ValueError("序列长度不一致")
+    return zip(left_seq, right_seq)
+
+
 def _write_cell(cell, value):
     """Write to the prototype run, preserving paragraph mark style and leading zeros."""
     tc = cell._tc
@@ -99,14 +107,14 @@ def _fill_table(table, item_id, item, format_no):
         identifier = FORMAT2_IDENTIFIERS.get(item_id)
         fields = ITEMS[item_id][1]
         if any(field != identifier and value not in ("", None)
-               for row in rows for field, value in zip(fields, row, strict=True)):
+               for row in rows for field, value in _zip_strict(fields, row)):
             raise ValueError(f"格式二第 {item_id} 项的银行填写栏不得预填")
     for _ in range(len(rows) - 1):
         table._tbl.append(deepcopy(prototype._tr))
 
     if status == "included" and rows:
-        for row, values in zip(table.rows[row_index:], rows, strict=True):
-            for cell, value in zip(row.cells, values, strict=True):
+        for row, values in _zip_strict(table.rows[row_index:], rows):
+            for cell, value in _zip_strict(row.cells, values):
                 _write_cell(cell, "" if value is None else str(value))
     elif status == "none" and format_no == 1:
         # 仅格式一、范围内且已明确确认无的栏目写“无”。附表首列序号留空。
@@ -189,7 +197,7 @@ def render_letter(letter, format_no, output_path, *, demo=False):
     _fill_slots(document, meta, items["3"]["status"])
     first_item = 0 if format_no == 1 else 1
     required_tables = document.tables[first_item:first_item + len(ITEM_IDS)]
-    for item_id, table in zip(ITEM_IDS, required_tables, strict=True):
+    for item_id, table in _zip_strict(ITEM_IDS, required_tables):
         _fill_table(table, item_id, items[item_id], format_no)
 
     if demo:

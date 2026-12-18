@@ -51,6 +51,14 @@ def _invalid_constant(_):
     raise ValueError("确认记录中含有非有限数值。")
 
 
+def _zip_strict(left, right):
+    left_seq = list(left)
+    right_seq = list(right)
+    if len(left_seq) != len(right_seq):
+        raise ValueError("序列长度不一致")
+    return zip(left_seq, right_seq)
+
+
 def _commands():
     commands = argparse.ArgumentParser(description="从原始 Excel 预检并生成可编辑的银行询证函复核稿。")
     subparsers = commands.add_subparsers(dest="action", required=True)
@@ -167,7 +175,7 @@ def _generate(options, report, ready, metrics):
         drafts = [Path(work) / target.name for target in targets]
         with _stage(metrics, "render"):
             from word_output import render_letter
-            for letter, draft in zip(ready, drafts, strict=True):
+            for letter, draft in _zip_strict(ready, drafts):
                 render_letter(letter, options.format, draft, demo=options.demo)
         with _stage(metrics, "layout"):
             from signature_layout import check_batch
@@ -181,7 +189,7 @@ def _generate(options, report, ready, metrics):
             if layout["status"] != "pending" or options.layout == "word":
                 raise ValueError("版式检查未通过，本次未发布复核稿。")
             print("本次只输出待复核稿，尚未通过 Word 实际版式检查。", file=sys.stderr)
-        files = list(zip(drafts, targets, strict=True))
+        files = list(_zip_strict(drafts, targets))
         if control:
             with _stage(metrics, "control"):
                 staged_control = Path(work) / "control.xlsx"

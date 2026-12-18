@@ -54,7 +54,7 @@ class WorkflowTest(unittest.TestCase):
                     [signature(letter) for letter in reports[0]["letters"]],
                     [signature(letter) for letter in reports[1]["letters"]],
                 )
-                for index, (a, b) in enumerate(zip(reports[0]["letters"], reports[1]["letters"], strict=True)):
+                for index, (a, b) in enumerate(zip(reports[0]["letters"], reports[1]["letters"])):
                     documents = []
                     for suffix, letter in enumerate((a, b)):
                         path = Path(temp) / f"f{format_no}-{index}-{suffix}.docx"

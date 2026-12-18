@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
+import posixpath
 import re
 import sys
 from xml.etree import ElementTree as ET
@@ -125,9 +126,13 @@ def _load_sheets(zf):
     for rel in rels.findall(f"{{{PKG_REL}}}Relationship"):
         if rel.get("Type") != REL + "/worksheet" or rel.get("TargetMode", "Internal") != "Internal":
             continue
-        target = rel.get("Target", "").lstrip("/")
-        if not target.startswith("xl/"):
-            target = "xl/" + target
+        raw_target = rel.get("Target", "")
+        if not raw_target or "\\" in raw_target or ":" in raw_target:
+            continue
+        if ".." in raw_target.split("/"):
+            continue
+        base = "" if raw_target.startswith("/") else "xl/"
+        target = posixpath.normpath(base + raw_target.lstrip("/"))
         if re.fullmatch(r"xl/worksheets/[^/:\\]+\.xml", target):
             targets[rel.get("Id")] = target
     sheets = {}

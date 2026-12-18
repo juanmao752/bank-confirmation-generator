@@ -12,6 +12,9 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import sys
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Border, Color, Font, PatternFill, Side
@@ -76,9 +79,24 @@ def accounts_from_report(report, include_closed=False):
     return result
 
 
+def _unique_keys(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("确认记录包含重复键，请合并后再试。")
+        result[name] = value
+    return result
+
+
+def _invalid_constant(_):
+    raise ValueError("确认记录中含有非有限数值。")
+
+
 def collect_accounts(paths, overrides=None, include_closed=False, *, format_no=1, supplement=None):
+    from import_jimu_xlsm import read_jimu
     from preflight import preflight
-    report = preflight(paths, format_no, supplement, overrides or {})
+    prepared = [read_jimu(p) if Path(p).suffix.lower() == ".xlsm" else p for p in paths]
+    report = preflight(prepared, format_no, supplement, overrides or {})
     if (not report["letters"] or report["issues"]
             or any(letter["status"] != "可生成" for letter in report["letters"])):
         raise ValueError("控制表单独生成须全批预检通过，请先运行 run_pipeline.py preflight 并确认范围")
@@ -206,7 +224,7 @@ def fill(template, destination, accounts, year_label=None, mailing=None, account
     sheet.sheet_view.selection = [Selection()]
     sheet.freeze_panes = "E8"
     sheet.print_title_rows = "1:7"
-    listed = {str(a).strip() for a in account_list} if account_list is not None else None
+    listed = {re.sub(r"\s+", "", str(a)) for a in account_list if re.sub(r"\s+", "", str(a))} if account_list is not None else None
     accounts = list(accounts)
     confirmed = {a["account"] for a in accounts}
     orphans = sorted(listed - confirmed) if listed else []
@@ -306,11 +324,13 @@ def read_account_list(path):
                         continue
                     if not isinstance(cell.value, str):
                         raise ValueError("开户清单账号须为文本，避免精度截断或丢失前导零")
-                    numbers.append(text)
+                    cleaned = re.sub(r"\s+", "", text)
+                    if cleaned:
+                        numbers.append(cleaned)
                 break
     elif path.suffix.lower() == ".txt":
         for line in path.read_text(encoding="utf-8-sig").splitlines():
-            text = line.strip()
+            text = re.sub(r"\s+", "", line)
             if text and not re.fullmatch(r"[0-9A-Za-z-]{8,}", text):
                 raise ValueError("开户清单文本须每行一个账号，请先核实 OCR 结果")
             if text:
@@ -323,8 +343,11 @@ def read_account_list(path):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="从已确认范围和账户生成 3-8-2 银行账户核查控制表")
-    parser.add_argument("--excel", required=True, action="append", type=Path, help="函证 .xlsx/.xls，可重复")
+    parser.add_argument("--excel", required=True, action="append", type=Path, help="函证 .xlsx/.xls/.xlsm，可重复")
     parser.add_argument("--format", choices=(1, 2), type=int, default=1)
     parser.add_argument("--answers", type=Path)
     parser.add_argument("--supplement", type=Path)
@@ -336,12 +359,18 @@ def main():
     parser.add_argument("--include-closed", action="store_true", help="同时纳入第 3 项注销账户（余额合计不完整时留空）")
     options = parser.parse_args()
     try:
-        overrides = json.loads(options.answers.read_text(encoding="utf-8-sig")) if options.answers else {}
+        if options.answers:
+            overrides = json.loads(options.answers.read_text(encoding="utf-8-sig"),
+                                   object_pairs_hook=_unique_keys, parse_constant=_invalid_constant)
+            if not isinstance(overrides, dict):
+                raise ValueError("确认记录须为 JSON 对象。")
+        else:
+            overrides = {}
         accounts = collect_accounts(options.excel, overrides, options.include_closed,
                                     format_no=options.format, supplement=options.supplement)
         listed = read_account_list(options.account_list) if options.account_list else None
         result = fill(options.template, options.out, accounts, year_label=options.year_label, account_list=listed)
-    except (ValueError, OSError, TypeError, ImportError) as exc:
+    except (ValueError, OSError, TypeError, ImportError, BadZipFile, ParseError) as exc:
         parser.error(str(exc))
     print(f"已生成 {result['rows']} 行；开户清单待核 {len(result['orphans'])} 项，"
           f"原币余额待补 {len(result['missing_amount'])} 项，未折算 {len(result['unconverted'])} 项。")

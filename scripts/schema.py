@@ -194,7 +194,7 @@ def item_id(value):
 LABELS = {**{field: aliases[-1] for field, aliases in DETAIL.items()}, **META_LABELS}
 LABELS.update({
     "account": "银行账号", "loan_account": "借款账号", "amount": "原币余额或金额", "currency": "币种",
-    "rate": "利率（注明单位）", "maturity": "到期日期", "item": "业务类型", "remark": "备注",
+    "rate": "利率（注明单位）", "maturity": "到期日期", "item": "业务类型", "remark": "备注", "sequence": "序号",
 })
 
 IDENTIFIERS = {"number", "serial", "account", "loan_account", "provider_account", "user_account", "debit_account",

@@ -13,6 +13,7 @@ import json
 from copy import copy
 from io import BytesIO
 from pathlib import Path
+import sys
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
@@ -158,6 +159,9 @@ def build(source, destination, style_file):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="从项目控制表提取空白模板与行样式")
     parser.add_argument("--source", required=True, type=Path, help="项目现有 3-8-2 控制表")
     parser.add_argument("--output", required=True, type=Path, help="输出的空白模板 xlsx")

@@ -183,6 +183,9 @@ def check_batch(paths, mode="auto", timeout=120, *, repair=True):
 
 
 def main(paths=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="只读检查 DOCX 结构及 Word 签章分页、关键列折行")
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--layout", choices=("auto", "structural", "word"), default="word")

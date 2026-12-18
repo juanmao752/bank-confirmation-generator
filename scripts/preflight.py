@@ -18,6 +18,10 @@ COMPACT_DATE_FIELDS = {"open_date", "end_date", "loan_date", "maturity", "close_
                        "draft_date", "discount_date", "settlement", "purchase_date",
                        "term_start", "term_end"}
 PENDING = {"未提供", "待补", "待确认", "待核", "待定", "待补充", "未知", "—", "-", "/", "N/A", "NA"}
+DEBIT_WAIVER = {"不适用", "无需扣款"}
+_DEBIT_WAIVED = ("__DEBIT_WAIVED__",)
+_DATE_PART_PATTERN = r"(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})日?"
+TERM_RANGE_RE = re.compile(rf"^\s*{_DATE_PART_PATTERN}\s*(?:至|到|~|～|—|–|-)\s*{_DATE_PART_PATTERN}\s*$")
 ACCOUNT_FIELDS = {"account", "loan_account", "provider_account", "user_account", "debit_account",
                   "draft", "credit_number", "contract", "security_number"}
 F1_BLANK_DEFAULTS = {
@@ -104,6 +108,8 @@ def clean_value(field_name, cell):
         return compact
     if field_name in AMOUNTS:
         value = decimal_text(cell)
+        if len(value.normalize().as_tuple().digits) > 15:
+            raise ValueError("金额有效位数超过 15 位，请核实原表精度或公式尾差后按精确数值确认")
         if field_name in {"quantity", "share", "nav"}:
             return format(value, "f")
         places = max(2, -value.as_tuple().exponent)
@@ -331,12 +337,15 @@ def resolve_metadata(letter, project, supplement, confirmed):
         else:
             all_values[name] = list(values)
     add_answer_meta(all_values, confirmed)
-    meta, provenance, scopes, scope_issues = {}, {}, {}, []
+    meta, provenance, scopes, scope_issues, waived = {}, {}, {}, [], set()
     for name, cells in all_values.items():
         values = {}
         for c in cells:
             if name in {"scope", "negative"}:
                 value = tuple(sorted(parse_scope(c, scope_issues)))
+            elif (name == "debit_account" and c.source.startswith("用户确认@")
+                  and re.sub(r"\s+", "", text_value(c)) in DEBIT_WAIVER):
+                value = _DEBIT_WAIVED
             else:
                 value = record_value({name: c}, name, letter.issues)
             if value or (name == "negative" and text_value(c)):
@@ -350,10 +359,12 @@ def resolve_metadata(letter, project, supplement, confirmed):
         value, provenance[name] = next(iter(values.items()))
         if name in {"scope", "negative"}:
             scopes[name] = set(value)
+        elif name == "debit_account" and value == _DEBIT_WAIVED:
+            waived.add(name)
         else:
             meta[name] = value
     letter.issues.extend(scope_issues)
-    return meta, provenance, scopes, not scope_issues
+    return meta, provenance, scopes, not scope_issues, waived
 
 
 def _legacy_placeholder(row, code):
@@ -466,6 +477,7 @@ def _f1_row(row, code, sequence, issues):
             and "amount" in getattr(row, "blank_cells", {}) and not _converted_agrees_with_zero(row)):
         issue(issues, "原币金额为空且折人民币金额非零或有误，未默认填零，请核对。",
               row.blank_cells["amount"].source, row["cny_amount"].source)
+    synthesized_term = False
     for name in ITEMS[code][1]:
         if name == "sequence":
             values.append(str(sequence))
@@ -478,6 +490,10 @@ def _f1_row(row, code, sequence, issues):
             if start and end:
                 value = f"{start}至{end}"
                 locations.append(f'{row["term_start"].source}、{row["term_end"].source}')
+                synthesized_term = True
+                if _date_parts(start) > _date_parts(end):
+                    issue(issues, f"{ITEMS[code][0]}起始日晚于到期或终止日。",
+                          row["term_start"].source, row["term_end"].source)
             else:
                 locations.append("")
         else:
@@ -495,6 +511,9 @@ def _f1_row(row, code, sequence, issues):
     fields = dict(zip(ITEMS[code][1], values))
     if code == "14" and not meaningful(fields["remark"]):
         issue(issues, "第14项须写明需确认的具体事项，不能只填「无」。", sources(row))
+    if code in ("4", "5") and fields.get("term") and not synthesized_term:
+        term_cell = row.get("term")
+        _check_term_range(fields["term"], ITEMS[code][0], term_cell.source if term_cell else sources(row), issues)
     if code == "1":
         if fields["pool"] and fields["pool"] not in {"是", "否"}:
             issue(issues, "是否属于资金归集账户请按资料明确为是或否。", sources(row))
@@ -504,11 +523,26 @@ def _f1_row(row, code, sequence, issues):
     if "见备注" in values and not meaningful(fields.get("remark")):
         issue(issues, "填写了「见备注」，请补充具体说明。", sources(row))
     for start, end in (("open_date", "end_date"), ("loan_date", "maturity"), ("draft_date", "maturity"),
-                       ("purchase_date", "maturity")):
+                       ("draft_date", "discount_date"), ("discount_date", "maturity"), ("purchase_date", "maturity")):
         if (fields.get(start, "")[:1].isdigit() and fields.get(end, "")[:1].isdigit()
                 and _date_parts(fields[start]) > _date_parts(fields[end])):
             issue(issues, f"{ITEMS[code][0]}起始日晚于到期或终止日。", sources(row))
     return values, locations
+
+
+def _check_term_range(text, label, source, issues):
+    match = TERM_RANGE_RE.fullmatch(text or "")
+    if not match:
+        return
+    parts = [int(part) for part in match.groups()]
+    try:
+        start_date = date(*parts[:3])
+        end_date = date(*parts[3:])
+    except ValueError:
+        issue(issues, f"{label}起止日期无效，请核对。", source)
+        return
+    if start_date > end_date:
+        issue(issues, f"{label}起始日晚于到期或终止日。", source)
 
 
 def _date_parts(value):
@@ -547,8 +581,10 @@ def _f2_row(row, code, issues):
 
 
 def prepare_letter(letter, format_no, project, supplement, confirmed, *, allow_blank_defaults=True):
-    meta, provenance, scopes, valid_scope_data = resolve_metadata(letter, project, supplement, confirmed)
+    meta, provenance, scopes, valid_scope_data, waived = resolve_metadata(letter, project, supplement, confirmed)
     for name in COMMON_REQUIRED:
+        if name in waived:
+            continue
         if not meaningful(meta.get(name)):
             candidate = CONFIRMATION_CANDIDATES.get(name)
             candidate_locations = provenance.get(candidate, ())

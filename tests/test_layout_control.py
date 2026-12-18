@@ -1,5 +1,6 @@
 """Synthetic forms only. No source XLSM, bank data, native Office or network required."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from check_layout_word import cell_state, _check_one
 import control_table as ct
+import formatting
 from formatting import TABLE_MAX_TWIPS
 from make_control_template import build
 from preflight import preflight
@@ -157,6 +159,24 @@ class Layout(Files):
         _check_one(word, job, 1, True, result)
         self.assertFalse(docs)
         self.assertEqual((result["word_checked"], result["fixed"]), (1, 1))
+
+    def test_font_paths_uses_env_without_hardcoded_drive(self):
+        formatting._font_data.cache_clear()
+        try:
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertIsNone(formatting._font_paths())
+                self.assertIsNone(formatting._font_data())
+            formatting._font_data.cache_clear()
+            with patch.dict(os.environ, {"WINDIR": str(self.root)}, clear=True):
+                self.assertEqual(
+                    formatting._font_paths(),
+                    (
+                        os.path.join(str(self.root), "Fonts", "simfang.ttf"),
+                        os.path.join(str(self.root), "Fonts", "times.ttf"),
+                    ),
+                )
+        finally:
+            formatting._font_data.cache_clear()
 
 
 class Control(Files):

@@ -121,8 +121,9 @@ def _xlsx(path):
 def _xls(path):
     import xlrd
 
-    book = xlrd.open_workbook(str(path), formatting_info=True, on_demand=True)
+    book = None
     try:
+        book = xlrd.open_workbook(str(path), formatting_info=True, on_demand=True)
         for sheet in book.sheets():
             if sheet.visibility:
                 continue
@@ -144,8 +145,11 @@ def _xls(path):
                     cells.append(Cell(value, f"{path.name}::{sheet.name}!{get_column_letter(ci + 1)}{ri + 1}", fmt, error))
                 rows.append(cells)
             yield sheet.name, _expanded(rows, sheet.merged_cells)
+    except xlrd.XLRDError as exc:
+        raise ValueError(f"{path.name} 无法作为 .xls 读取（可能已损坏、受密码保护或并非有效 .xls 文件）：{exc}") from exc
     finally:
-        book.release_resources()
+        if book is not None:
+            book.release_resources()
 
 
 def visible_sheets(path):
@@ -162,7 +166,7 @@ def visible_sheets(path):
 META_ALIASES = {key(alias): field for field, aliases in META.items() for alias in (field, *aliases)}
 DETAIL_ALIASES = {key(alias): field for field, aliases in DETAIL.items() for alias in (field, *aliases)}
 PROJECT_ALIASES = {**META_ALIASES, **{key(label): field for field, label in META_LABELS.items()}}
-MAPPING_FIELDS = set(META) | set(DETAIL) | {"fx_amount"}
+MAPPING_FIELDS = set(META) | set(DETAIL) | {"fx_amount", "sequence"}
 
 
 def text_value(cell):
@@ -188,6 +192,8 @@ def _match(cell, item):
         return "term_start"
     if item in ("6a", "6b") and name == "endingdate":
         return "maturity"
+    if item == "annex" and name in ("sequence", "序号"):
+        return "sequence"
     if name == "buysellmoney":
         return "fx_amount"
     return META_ALIASES.get(name) or DETAIL_ALIASES.get(name)
@@ -515,7 +521,7 @@ def inspect_input(path, overrides, row_overrides, mapping_reviews=None, mapping_
                     column = next((ci for ci, mapped_field in accepted.items() if mapped_field == field), None)
                     location = line[column].source if column is not None else row_key
                     data[field] = Cell(value, f"用户确认@{location}")
-            if not data:
+            if not (set(data) - {"sequence"}):
                 continue
             data_rows.append(data)
         unmapped = [c.source for ci, c in enumerate(headings) if ci not in columns and text_value(c)]

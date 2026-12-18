@@ -126,14 +126,20 @@ def _load_font(path, index=0):
 
 
 def _font_paths():
-    fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if not windir:
+        return None
+    fonts = os.path.join(windir, "Fonts")
     return os.path.join(fonts, "simfang.ttf"), os.path.join(fonts, "times.ttf")
 
 
 @lru_cache(maxsize=1)
 def _font_data():
     try:
-        cn_path, en_path = _font_paths()
+        paths = _font_paths()
+        if not paths:
+            return None
+        cn_path, en_path = paths
         cn = _load_font(cn_path, 0)
         en = _load_font(en_path, 0)
         return (cn, en, cn["head"].unitsPerEm, en["head"].unitsPerEm,
