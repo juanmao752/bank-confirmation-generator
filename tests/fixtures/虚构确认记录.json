@@ -1,0 +1,17 @@
+{
+  "project": {
+    "firm": "示例星图会计师事务所",
+    "period": "2030年1至6月",
+    "purpose": "审计",
+    "reply_to": "示例星图会计师事务所",
+    "reply_addr": "示例市虚构路99号八层",
+    "contact": "示例联系人",
+    "phone": "010-00000000",
+    "zipcode": "000000",
+    "email": "review@example.invalid",
+    "signing_date": "2030-07-12",
+    "handler": "示例经办人",
+    "handler_role": "项目经办",
+    "handler_phone": "010-00000001"
+  }
+}
